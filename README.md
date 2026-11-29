@@ -1,4 +1,4 @@
-<p align="center"><img src="public/drop-mark.svg" width="50" height="60" alt=""></p>
+<p align="center"><img src="docs/readme/portfolio-mark.svg" width="50" height="60" alt=""></p>
 
 <h1 align="center">Drop</h1>
 
@@ -12,6 +12,8 @@ Share files, links, and notes between up to three devices in a temporary browser
 </p>
 
 <p align="center"><kbd>No account</kbd> &nbsp; <kbd>Up to 3 devices</kbd> &nbsp; <kbd>50 MiB per file</kbd></p>
+
+![DROP landing page with the file, link and note sharing preview](docs/readme/portfolio-preview.jpg)
 
 ## From one screen to another
 
