@@ -13,7 +13,9 @@ Share files, links, and notes between up to three devices in a temporary browser
 
 <p align="center"><kbd>No account</kbd> &nbsp; <kbd>Up to 3 devices</kbd> &nbsp; <kbd>50 MiB per file</kbd></p>
 
-![DROP landing page with the file, link and note sharing preview](docs/readme/portfolio-preview.jpg)
+![DROP landing page with the updated logo and file, link and note sharing preview](docs/readme/local-preview.jpg)
+
+[Earlier landing page screenshot](docs/readme/portfolio-preview.jpg)
 
 ## From one screen to another
 
@@ -89,3 +91,59 @@ The current client uses `POST /api/v2/rooms` and `/signal-v2`. Keep optional TUR
 [Report an issue](https://github.com/Pranav-Teja-Aluvala/Drop/issues/new) · [Contact](https://dropem.vercel.app/contact.html) · [Security reporting](SECURITY.md) · [Terms](https://dropem.vercel.app/terms.html) · [Cookies & local data](https://dropem.vercel.app/cookies.html)
 
 Code and documentation are [MIT licensed](LICENSE). [Branding and artwork](LICENSING.md) are reserved. Dependencies keep their [third-party licenses](https://dropem.vercel.app/third-party-notices.html).
+
+## Build notes
+
+**Stack:** TypeScript, WebRTC, Node.js and Web Crypto.
+
+### Pairing the devices
+
+I built DROP for the moment when a file is on one device and needs to be on another. The first device creates a room, and the second joins with a QR code or a short code. The room owner approves each new device. Once the browsers connect, files and chat travel over an ordered WebRTC data channel.
+
+```mermaid
+flowchart TD
+  A["Owner browser"] <-->|"Room admission and signaling"| S["Pairing service"]
+  B["Joining browser"] <-->|"Room admission and signaling"| S
+  A <-->|"Ordered WebRTC data channel"| B
+  A --> C["Files, links and notes"]
+  B --> C
+```
+
+The pairing service handles admission and signaling, while the browsers exchange data over WebRTC.
+
+### Sending the file
+
+I start with an offer. It contains the file name, size, and SHA-256 checksum. Once the receiver accepts, the sender streams chunks of up to 16 KiB and waits when the data channel’s buffer fills.
+
+```mermaid
+sequenceDiagram
+  participant S as Sender
+  participant R as Receiver
+  S->>S: Calculate SHA-256
+  S->>R: Offer name, size, ID and hash
+  R->>S: Accept
+  loop Until complete
+    S->>R: Binary chunk up to 16 KiB
+  end
+  S->>R: End of file
+  R->>R: Reassemble and verify hash
+  R-->>S: Transfer result
+```
+
+A recipient accepts the offer before the sender streams file chunks.
+
+### Checking what arrived
+
+The receiver puts the chunks back together and compares the checksum before enabling Save file. Unsaved files stay in browser memory, and rooms expire after two hours. If the pairing service restarts, active rooms end. Some VPNs and firewalls can also block the direct connection.
+
+```mermaid
+flowchart TD
+  A["Received file offer"] --> B["Recipient accepts"]
+  B --> C["Collect chunks in browser memory"]
+  C --> D["Build file and compute SHA-256"]
+  D --> E{"Hash matches?"}
+  E -->|Yes| F["Enable Save file"]
+  E -->|No| G["Report verification failure"]
+```
+
+The receiver checks the reconstructed file before making it available to save.
