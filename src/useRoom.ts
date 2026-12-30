@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Transfer, type Item } from "./transfer";
+import { Transfer, type Item, type PartialFile } from "./transfer";
 export type Status =
   | "idle"
   | "creating"
@@ -97,6 +97,7 @@ export function useRoom() {
   const socket = useRef<WebSocket | null>(null),
     session = useRef<Session | null>(null),
     links = useRef(new Map<string, Link>()),
+    partials = useRef(new Map<string, PartialFile>()),
     retired = useRef<Transfer[]>([]),
     gen = useRef(0),
     approved = useRef(false),
@@ -133,6 +134,13 @@ export function useRoom() {
     links.current.delete(id);
     clearTimeout(l.timer);
     if (l.transfer) {
+      const partial = l.transfer.takePartial();
+      if (partial) {
+        // Keep at most two peer checkpoints within this live room.
+        partials.current.delete(id);
+        if (partials.current.size >= 2) partials.current.delete(partials.current.keys().next().value!);
+        partials.current.set(id, partial);
+      }
       l.transfer.dispose();
       retired.current.push(l.transfer);
     }
@@ -151,6 +159,7 @@ export function useRoom() {
     clearTimeout(retry.current);
     clearTimeout(backgroundTimer.current);
     for (const id of [...links.current.keys()]) dropLink(id);
+    partials.current.clear();
     if (socket.current) {
       socket.current.onclose = null;
       socket.current.onmessage = null;
@@ -223,7 +232,8 @@ export function useRoom() {
             return next;
           }),
         error: setError,
-      });
+      }, partials.current.get(l.peerId));
+      partials.current.delete(l.peerId);
       refresh();
       setError("");
     };
@@ -438,8 +448,10 @@ export function useRoom() {
               else if (l.candidates.length < 256)
                 l.candidates.push(s.candidate);
             }
-          } else if (msg.type === "peer-away" || msg.type === "peer-left")
+          } else if (msg.type === "peer-away" || msg.type === "peer-left") {
             dropLink(msg.peerId);
+            if (msg.type === "peer-left") partials.current.delete(msg.peerId);
+          }
           else if (msg.type === "closed") end(msg.reason);
           else if (msg.type === "notice") setError(msg.message);
         })

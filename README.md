@@ -7,4 +7,4 @@
   <a href="docs/architecture.md"><img src="docs/buttons/architecture.svg" width="181" height="38" alt="View architecture"></a>
 </p>
 
-[Connection help](https://dropem.vercel.app/connection-help.html) · [Security](SECURITY.md) · [License](LICENSE)
+[Watch an interrupted 8 MiB transfer recover](docs/transfer-recovery.webm) · [Connection help](https://dropem.vercel.app/connection-help.html) · [Security](SECURITY.md) · [License](LICENSE)

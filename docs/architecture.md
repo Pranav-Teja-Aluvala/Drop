@@ -81,7 +81,7 @@ Implementation entry points are the [room lifecycle](../src/useRoom.ts), [pairin
 | **Web Crypto / SHA-256** | Hash file contents and verify received bytes before exposing a download. |
 | **JSON control messages** | Offers, acceptance, cancellation, receipts and message acknowledgements. |
 
-The [transfer implementation](../src/transfer.ts) applies file-size limits, buffered-data backpressure, timeouts and integrity checks. Interrupted files must be sent again.
+The [transfer implementation](../src/transfer.ts) applies file-size limits, buffered-data backpressure, timeouts and integrity checks. After a link interruption, reconnect the same devices in the same room and offer the same file again. Once accepted, the sender skips chunks already held by the receiver. The receiver checks the complete file before enabling download. A refreshed receiver starts from zero.
 
 </details>
 

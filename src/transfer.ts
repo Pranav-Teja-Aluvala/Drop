@@ -4,6 +4,7 @@ export const MAX_TEXT = 50_000;
 const CHUNK = 16 * 1024;
 export type Item = { id: string; name: string; size: number; direction: 'in' | 'out'; status: string; progress: number; url?: string; text?: string; createdAt?: number; peerId?: string; peerLabel?: string };
 type Offer = { type: 'offer'; id: string; name: string; size: number; hash: string };
+export type PartialFile = { hash: string; size: number; chunks: ArrayBuffer[]; received: number };
 type Callbacks = { item: (item: Item) => void; offer: (offer: Offer | null) => void; error: (message: string) => void };
 const digest = async (bytes: ArrayBuffer) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))).map(x => x.toString(16).padStart(2, '0')).join('');
 
@@ -20,7 +21,7 @@ export class Transfer {
   private incomingText?: { id: string; length: number; text: string; timer: ReturnType<typeof setTimeout> };
   private controlWindow = Date.now();
   private controlCount = 0;
-  constructor(private channel: RTCDataChannel, private callbacks: Callbacks) {
+  constructor(private channel: RTCDataChannel, private callbacks: Callbacks, private partial?: PartialFile) {
     channel.binaryType = 'arraybuffer';
     channel.bufferedAmountLowThreshold = 128 * 1024;
     channel.onmessage = e => { void this.receive(e.data).catch(() => this.fail('The transfer could not be read. Please try again.')); };
@@ -41,7 +42,7 @@ export class Transfer {
     try {
       outgoing.hash = await digest(await file.arrayBuffer());
       if (outgoing.cancelled || this.disposed) return;
-      this.send({ type: 'offer', id: item.id, name: item.name, size: file.size, hash: outgoing.hash });
+      this.send({ type: 'offer', id: item.id, name: item.name, size: file.size, hash: outgoing.hash, supportsResume: true });
       this.update(item, 'Waiting for acceptance');
       outgoing.timer = setTimeout(() => this.cancel(item.id), 60_000);
     } catch (error) { this.update(item, 'Failed'); this.outgoing = undefined; throw error; }
@@ -50,7 +51,7 @@ export class Transfer {
     if (!this.incoming) return;
     this.incoming.accepted = true; this.callbacks.offer(null);
     this.update(this.incoming.item, 'Receiving'); this.deadline();
-    this.send({ type: 'accept', id: this.incoming.offer.id });
+    this.send({ type: 'accept', id: this.incoming.offer.id, offset: this.incoming.received });
   }
   decline() { if (this.incoming) this.cancel(this.incoming.offer.id); }
   cancel(id: string) {
@@ -78,12 +79,12 @@ export class Transfer {
       }, 60_000));
     } catch (error) { this.pendingTexts.delete(item.id); this.update(item, 'Failed'); throw error; }
   }
-  private async transmit() {
+  private async transmit(startOffset: number) {
     const out = this.outgoing;
     if (!out) return;
     clearTimeout(out.timer); this.update(out.item, 'Sending');
     try {
-      for (let offset = 0; offset < out.file.size; offset += CHUNK) {
+      for (let offset = startOffset; offset < out.file.size; offset += CHUNK) {
         if (out.cancelled || this.disposed) return;
         const started = Date.now();
         while (this.channel.bufferedAmount > 512 * 1024) {
@@ -127,9 +128,22 @@ export class Transfer {
       }
       const offer: Offer = { type: 'offer', id: msg.id, name: safeFilename(msg.name), size: msg.size, hash: msg.hash };
       this.incoming = { offer, item: { id: offer.id, name: offer.name, size: offer.size, direction: 'in', status: 'Awaiting your approval', progress: 0 }, chunks: [], received: 0, accepted: false };
+      const partial = this.partial;
+      this.partial = undefined;
+      if (msg.supportsResume === true && partial && partial.hash === offer.hash && partial.size === offer.size) {
+        this.incoming.chunks = partial.chunks;
+        this.incoming.received = partial.received;
+        this.incoming.item.progress = Math.floor(100 * partial.received / offer.size);
+      }
       this.callbacks.item(this.incoming.item); this.callbacks.offer(offer); this.deadline();
     } else if (msg.type === 'accept' && this.outgoing && this.outgoing.item.id === msg.id && this.outgoing.item.status === 'Waiting for acceptance') {
-      await this.transmit();
+      const offset = msg.offset ?? 0;
+      if (!Number.isSafeInteger(offset) || offset < 0 || offset > this.outgoing.file.size ||
+          (offset !== this.outgoing.file.size && offset % CHUNK !== 0)) {
+        this.cancel(msg.id);
+        return;
+      }
+      await this.transmit(offset);
     } else if (msg.type === 'cancel') this.clear(msg.id, 'Cancelled');
     else if (msg.type === 'end' && this.incoming && this.incoming.offer.id === msg.id && this.incoming.accepted) {
       const incoming = this.incoming;
@@ -167,7 +181,15 @@ export class Transfer {
     }
   }
   private fail(message: string) { this.callbacks.error(message); if (this.incoming) this.cancel(this.incoming.offer.id); }
+  takePartial(): PartialFile | undefined {
+    const incoming = this.incoming;
+    const previous = this.partial;
+    this.partial = undefined;
+    if (!incoming?.accepted || !incoming.received) return previous;
+    return { hash: incoming.offer.hash, size: incoming.offer.size, chunks: incoming.chunks, received: incoming.received };
+  }
   dispose() {
+    this.partial = undefined;
     this.disposed = true;
     if (this.outgoing) this.clear(this.outgoing.item.id, 'Interrupted');
     if (this.incoming) this.clear(this.incoming.offer.id, 'Interrupted');

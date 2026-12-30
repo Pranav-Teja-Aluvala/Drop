@@ -568,7 +568,7 @@ export function InfoDialog({
           <p>
             Return within 10 minutes after switching apps to reconnect without
             approving again. Keep both screens foregrounded during transfers.
-            Interrupted files need to be sent again.
+            After reconnecting, choose the same file to resume from the last received chunk.
           </p>
         </>
       ) : (
