@@ -7,7 +7,7 @@ import { mountProductionFiles } from '../server/static.mjs';
 // Each spec gets a fresh server so a growing suite cannot exhaust the real
 // per-IP abuse quota simply by sharing one loopback address. Do not relax it.
 const requested = process.argv.slice(2);
-const groups = requested.length ? [requested] : ['v2.spec.ts','security.spec.ts','contact.spec.ts','offline-errors.spec.ts'].map(file=>[file]);
+const groups = requested.length ? [requested] : ['v2.spec.ts','recovery.spec.ts','security.spec.ts','contact.spec.ts','offline-errors.spec.ts'].map(file=>[file]);
 for(const args of groups){
   const { app, server } = createDropServer();
   mountProductionFiles(app);

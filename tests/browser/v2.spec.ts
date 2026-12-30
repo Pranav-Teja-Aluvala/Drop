@@ -1,24 +1,6 @@
 import {readFile} from 'node:fs/promises';
 import {test,expect,type Page} from '@playwright/test';import {tmpdir} from 'node:os';import {join} from 'node:path';
-function privateInvite(page: Page) {
-  return page.getByRole('button', { name: 'Private invitation', exact: true });
-}
-async function create(host: Page) {
-  await host.addInitScript(() => {
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true,
-      value: { writeText: async (value: string) => { (window as Window & { copiedInvite?: string }).copiedInvite = value; } },
-    });
-  });
-  await host.goto('/app');
-  await host.getByRole('button', { name: 'Create a room', exact: true }).click();
-  const copy = privateInvite(host);
-  await expect(copy).toBeVisible({ timeout: 80000 });
-  await copy.click();
-  await expect(copy).toHaveText('Copied');
-  return host.evaluate(() => (window as Window & { copiedInvite: string }).copiedInvite);
-}
-async function admit(host:Page,guest:Page,invite:string){await guest.goto(invite);await expect(guest.getByRole('heading',{name:'Waiting for the room owner'})).toBeVisible();await expect(guest.getByLabel('Room name')).toHaveText(await host.locator('#connection-title').innerText());await expect(guest.getByRole('button',{name:'Allow device',exact:true})).toHaveCount(0);const allow=host.getByRole('button',{name:'Allow device',exact:true});await expect(allow).toBeInViewport();await allow.click();await expect(guest.getByRole('button',{name:'Browse files',exact:true})).toBeEnabled({timeout:20000});await expect(host.getByRole('button',{name:'Browse files',exact:true})).toBeEnabled({timeout:20000});}
+import { privateInvite, create, admit } from './room-helpers';
 async function note(page:Page,text:string){await page.getByRole('tab',{name:/Chat/}).click();await page.getByRole('textbox',{name:'Text & links',exact:true}).fill(text);await page.getByRole('button',{name:'Send message',exact:true}).click();}
 
 test('three devices share with one admission per device, private recipient selection and unchanged HTML bytes',async({browser})=>{
@@ -215,68 +197,5 @@ test('an expired invitation closes the drawer while approved devices keep sharin
     await expect(guest.getByRole('button', {name:'Browse files', exact:true})).toBeEnabled();
   } finally {
     await Promise.all([owner.close(), other.close()]);
-  }
-});
-
-test('same-room reconnect resumes a file at the verified receiver offset', async ({ browser }) => {
-  const owner = await browser.newContext();
-  const receiver = await browser.newContext();
-  const host = await owner.newPage();
-  const guest = await receiver.newPage();
-  try {
-    await guest.addInitScript(() => {
-      const NativeSocket = WebSocket;
-      let socket: WebSocket;
-      window.WebSocket = class extends NativeSocket {
-        constructor(url: string | URL, protocols?: string | string[]) {
-          super(url, protocols);
-          socket = this;
-        }
-      };
-      const dispatch = Object.getOwnPropertyDescriptor(RTCDataChannel.prototype, 'onmessage')!;
-      let interrupted = false;
-      Object.defineProperty(RTCDataChannel.prototype, 'onmessage', {
-        ...dispatch,
-        set(handler) {
-          dispatch.set!.call(this, handler && function (this: RTCDataChannel, event: MessageEvent) {
-            handler.call(this, event);
-            if (!interrupted && event.data instanceof ArrayBuffer) {
-              interrupted = true;
-              socket.close();
-            }
-          });
-        },
-      });
-      const send = RTCDataChannel.prototype.send;
-      RTCDataChannel.prototype.send = function (data: any) {
-        if (typeof data === 'string') {
-          const frame = JSON.parse(data);
-          if (frame.type === 'accept') document.documentElement.dataset.resumeOffset = String(frame.offset);
-        }
-        return send.call(this, data);
-      };
-    });
-    await admit(host, guest, await create(host));
-    const buffer = Buffer.alloc(8 * 1024 * 1024);
-    for (let i = 0; i < buffer.length; i++) buffer[i] = i % 251;
-    const file = { name: 'sample.bin', mimeType: 'application/octet-stream', buffer };
-    const choose = host.getByLabel('Choose file to send', { exact: true });
-    const accept = guest.getByRole('button', { name: 'Accept file', exact: true });
-    await choose.setInputFiles(file);
-    await accept.click();
-    await expect(host.getByText('Interrupted', { exact: true }).first()).toBeVisible();
-    await expect(host.getByRole('button', { name: 'Browse files', exact: true })).toBeEnabled({ timeout: 20000 });
-    await choose.setInputFiles(file);
-    await accept.click();
-    const offset = Number(await guest.locator('html').getAttribute('data-resume-offset'));
-    expect(offset).toBeGreaterThan(0);
-    expect(offset).toBeLessThan(file.buffer.length);
-    await guest.getByRole('tab', { name: /Files/ }).click();
-    const download = guest.waitForEvent('download');
-    await guest.getByRole('link', { name: 'Save file' }).click();
-    expect(await readFile((await (await download).path())!)).toEqual(buffer);
-  } finally {
-    await owner.close();
-    await receiver.close();
   }
 });
